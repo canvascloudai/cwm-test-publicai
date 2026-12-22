@@ -1,0 +1,84 @@
+global:
+  aws:
+    region: us-east-1
+
+open-webui:
+  app:
+    replicas: 1
+    image:
+      repository: ghcr.io/open-webui/open-webui
+      tag: v0.12.5
+    webuiUrl: "https://chat.ai-staging.chat"
+    auth:
+      signoutRedirectUrl: "https://chat.ai-staging.chat/auth"
+      oauthUsernameClaim: "name"
+      oauthUpdateNameOnLogin: "true"
+    storage:
+      s3:
+        bucketName: "staging-aichat-bucket"
+        region: "us-east-1"
+        endpointUrl: "https://s3.us-east-1.amazonaws.com"
+    resources:
+      requests:
+        memory: "4Gi"
+        cpu: "500m"
+      limits:
+        memory: "5Gi"
+        cpu: "1000m"
+    otel:
+      enabled: true
+      tracesEnabled: true
+      metricsEnabled: true
+      logsEnabled: true
+      insecure: true
+      protocol: "grpc"
+      endpoint: "http://clickstack-otel-collector.clickstack.svc.cluster.local:4317"
+      serviceName: "open-webui"
+    extraEnv:
+      - name: AUDIO_STT_ENGINE
+        value: "openai"
+      - name: AUDIO_STT_OPENAI_API_KEY
+        value: "disabled"
+      - name: USER_PERMISSIONS_CHAT_STT
+        value: "false"
+      # Structured user audit logs to stdout (metadata only — no prompt bodies)
+      - name: AUDIT_LOG_LEVEL
+        value: "METADATA"
+      - name: ENABLE_AUDIT_STDOUT
+        value: "true"
+      - name: ENABLE_AUDIT_LOGS_FILE
+        value: "false"
+      # Exclude Kubernetes/ALB health probes from OpenWebUI FastAPI OTel traces
+      - name: OTEL_PYTHON_FASTAPI_EXCLUDED_URLS
+        value: "health,healthz,ready,metrics"
+  autoscaling:
+    enabled: false
+  serviceAccount:
+    roleArn: "arn:aws:iam::818561370924:role/staging-OpenWebUI-IRSA-Role"
+  secrets:
+    name: chat-secrets
+    manualSecretsName: "staging/aichat/open-webui/manual-secrets"
+    managedSecretsName: "staging/aichat/open-webui/managed-secrets"
+    dbPasswordArn: "staging/aichat/database/password"
+
+tika:
+  enabled: true
+  otel:
+    enabled: true
+    serviceName: "tika"
+    endpoint: "http://clickstack-otel-collector.clickstack.svc.cluster.local:4318"
+
+searxng:
+  enabled: true
+  metrics:
+    enabled: true
+    password: "pai-stg-searxng-metrics-4a8c"
+  otel:
+    enabled: true
+    serviceName: "searxng"
+    endpoint: "http://clickstack-otel-collector.clickstack.svc.cluster.local:4318"
+
+helperJobs:
+  otel:
+    enabled: true
+    httpEndpoint: "http://clickstack-otel-collector.clickstack.svc.cluster.local:4318"

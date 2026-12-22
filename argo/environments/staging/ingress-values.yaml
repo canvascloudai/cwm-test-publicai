@@ -1,0 +1,323 @@
+domain: ai-staging.chat
+
+ingresses:
+  - enabled: true
+    name: web-public-ingress
+    namespace: chat
+    ingressClassName: alb
+    host: chat.{{ .Values.domain }}
+    annotations:
+      alb.ingress.kubernetes.io/scheme: internet-facing
+      alb.ingress.kubernetes.io/target-type: ip
+      alb.ingress.kubernetes.io/listen-ports: '[{"HTTP": 80}, {"HTTPS": 443}]'
+      alb.ingress.kubernetes.io/ssl-redirect: "443"
+      alb.ingress.kubernetes.io/certificate-arn: "{{ .Values.certificateArn }}"
+      alb.ingress.kubernetes.io/group.name: public-group
+      alb.ingress.kubernetes.io/target-group-attributes: stickiness.enabled=true,stickiness.lb_cookie.duration_seconds=86400
+    targetService:
+      name: openwebui-service
+      port: 8080
+
+  - enabled: false
+    name: model-list-public-ingress
+    namespace: platform
+    ingressClassName: alb
+    host: models.{{ .Values.domain }}
+    annotations:
+      alb.ingress.kubernetes.io/scheme: internet-facing
+      alb.ingress.kubernetes.io/target-type: ip
+      alb.ingress.kubernetes.io/listen-ports: '[{"HTTP": 80}, {"HTTPS": 443}]'
+      alb.ingress.kubernetes.io/ssl-redirect: "443"
+      alb.ingress.kubernetes.io/certificate-arn: "{{ .Values.certificateArn }}"
+      alb.ingress.kubernetes.io/group.name: public-group
+    targetService:
+      name: model-list-service
+      port: 8000
+
+  - enabled: true
+    name: litellm-public-ingress
+    namespace: platform
+    ingressClassName: alb
+    host: api-internal.{{ .Values.domain }}
+    annotations:
+      alb.ingress.kubernetes.io/scheme: internet-facing
+      alb.ingress.kubernetes.io/target-type: ip
+      alb.ingress.kubernetes.io/listen-ports: '[{"HTTP": 80}, {"HTTPS": 443}]'
+      alb.ingress.kubernetes.io/ssl-redirect: "443"
+      alb.ingress.kubernetes.io/certificate-arn: "{{ .Values.certificateArn }}"
+      alb.ingress.kubernetes.io/healthcheck-path: /health/readiness
+      alb.ingress.kubernetes.io/group.name: api-group
+    # Allowlist external inference/API routes only (no blanket /v1 so /v1/mcp/oauth/* stays blocked;
+    # Admin UI is served separately on litellm.<domain> in admin-group; /metrics and /health/* stay internal-only).
+    paths:
+      - path: /v1/chat/completions
+      - path: /v1/completions
+      - path: /v1/models
+      - path: /v1/model/info
+      - path: /v1/embeddings
+      - path: /v1/rerank
+      - path: /rerank
+      - path: /v1/responses
+      - path: /v1/messages
+      - path: /v1/files
+      - path: /v1/batches
+      - path: /v1/cloudflare
+      - path: /v1/systemone
+      - path: /spend/logs/v2
+      - path: /deprecated/chat/completions
+    targetService:
+      name: litellm-service
+      port: 4000
+
+  - enabled: true
+    name: litellm-admin-ingress
+    namespace: platform
+    ingressClassName: alb
+    host: litellm.{{ .Values.domain }}
+    annotations:
+      alb.ingress.kubernetes.io/scheme: internet-facing
+      alb.ingress.kubernetes.io/target-type: ip
+      alb.ingress.kubernetes.io/listen-ports: '[{"HTTP": 80}, {"HTTPS": 443}]'
+      alb.ingress.kubernetes.io/ssl-redirect: "443"
+      alb.ingress.kubernetes.io/certificate-arn: "{{ .Values.certificateArn }}"
+      alb.ingress.kubernetes.io/healthcheck-path: /health/readiness
+      alb.ingress.kubernetes.io/group.name: admin-group
+    targetService:
+      name: litellm-service
+      port: 4000
+
+  - enabled: true
+    name: lago-public-ingress
+    namespace: platform
+    ingressClassName: alb
+    host: lago.{{ .Values.domain }}
+    annotations:
+      alb.ingress.kubernetes.io/scheme: internet-facing
+      alb.ingress.kubernetes.io/target-type: ip
+      alb.ingress.kubernetes.io/listen-ports: '[{"HTTP": 80}, {"HTTPS": 443}]'
+      alb.ingress.kubernetes.io/ssl-redirect: "443"
+      alb.ingress.kubernetes.io/certificate-arn: "{{ .Values.certificateArn }}"
+      alb.ingress.kubernetes.io/group.name: admin-group
+    targetService:
+      name: platform-front-svc
+      port: 80
+
+  - enabled: true
+    name: lago-api-ingress
+    namespace: platform
+    ingressClassName: alb
+    host: lago-api.{{ .Values.domain }}
+    annotations:
+      alb.ingress.kubernetes.io/scheme: internet-facing
+      alb.ingress.kubernetes.io/target-type: ip
+      alb.ingress.kubernetes.io/listen-ports: '[{"HTTP": 80}, {"HTTPS": 443}]'
+      alb.ingress.kubernetes.io/ssl-redirect: "443"
+      alb.ingress.kubernetes.io/certificate-arn: "{{ .Values.certificateArn }}"
+      alb.ingress.kubernetes.io/healthcheck-path: /health
+      alb.ingress.kubernetes.io/group.name: api-group
+    # Allowlist public API/UI/webhook routes only; keep /sidekiq and /metrics internal-only
+    # (ClickStack scrapes /sidekiq/prometheus/metrics directly via platform-api-svc:3000).
+    paths:
+      - path: /api
+      - path: /graphql
+      - path: /webhooks
+      - path: /cable
+      - path: /rails/active_storage
+      - path: /health
+      - path: /ready
+    targetService:
+      name: platform-api-svc
+      port: 3000
+
+  - enabled: true
+    name: argo-ingress
+    namespace: argocd
+    ingressClassName: alb
+    host: argo.{{ .Values.domain }}
+    annotations:
+      alb.ingress.kubernetes.io/scheme: internet-facing
+      alb.ingress.kubernetes.io/target-type: ip
+      alb.ingress.kubernetes.io/listen-ports: '[{"HTTP": 80}, {"HTTPS": 443}]'
+      alb.ingress.kubernetes.io/ssl-redirect: "443"
+      alb.ingress.kubernetes.io/certificate-arn: "{{ .Values.certificateArn }}"
+      alb.ingress.kubernetes.io/group.name: admin-group
+    targetService:
+      name: argocd-server
+      port: 80
+
+  - enabled: true
+    name: grafana-ingress
+    namespace: monitoring
+    ingressClassName: alb
+    host: grafana.{{ .Values.domain }}
+    annotations:
+      alb.ingress.kubernetes.io/scheme: internet-facing
+      alb.ingress.kubernetes.io/target-type: ip
+      alb.ingress.kubernetes.io/listen-ports: '[{"HTTP": 80}, {"HTTPS": 443}]'
+      alb.ingress.kubernetes.io/ssl-redirect: "443"
+      alb.ingress.kubernetes.io/certificate-arn: "{{ .Values.certificateArn }}"
+      alb.ingress.kubernetes.io/group.name: admin-group
+    targetService:
+      name: grafana
+      port: 80
+
+  - enabled: true
+    name: prometheus-ingress
+    namespace: monitoring
+    ingressClassName: alb
+    host: prometheus.{{ .Values.domain }}
+    annotations:
+      alb.ingress.kubernetes.io/scheme: internet-facing
+      alb.ingress.kubernetes.io/target-type: ip
+      alb.ingress.kubernetes.io/listen-ports: '[{"HTTP": 80}, {"HTTPS": 443}]'
+      alb.ingress.kubernetes.io/ssl-redirect: "443"
+      alb.ingress.kubernetes.io/certificate-arn: "{{ .Values.certificateArn }}"
+      alb.ingress.kubernetes.io/group.name: admin-group
+    targetService:
+      name: prometheus-server
+      port: 80
+
+  - enabled: true
+    name: clickstack-ingress
+    namespace: clickstack
+    ingressClassName: alb
+    host: clickstack.{{ .Values.domain }}
+    annotations:
+      alb.ingress.kubernetes.io/scheme: internet-facing
+      alb.ingress.kubernetes.io/target-type: ip
+      alb.ingress.kubernetes.io/listen-ports: '[{"HTTP": 80}, {"HTTPS": 443}]'
+      alb.ingress.kubernetes.io/ssl-redirect: "443"
+      alb.ingress.kubernetes.io/certificate-arn: "{{ .Values.certificateArn }}"
+      alb.ingress.kubernetes.io/healthcheck-path: /api/health
+      alb.ingress.kubernetes.io/group.name: admin-group
+      alb.ingress.kubernetes.io/target-group-attributes: stickiness.enabled=true,stickiness.lb_cookie.duration_seconds=86400
+    targetService:
+      name: clickstack-app
+      port: 3000
+
+  - enabled: true
+    name: status-public-ingress
+    namespace: monitoring
+    ingressClassName: alb
+    host: status.{{ .Values.domain }}
+    annotations:
+      alb.ingress.kubernetes.io/scheme: internet-facing
+      alb.ingress.kubernetes.io/target-type: ip
+      alb.ingress.kubernetes.io/listen-ports: '[{"HTTP": 80}, {"HTTPS": 443}]'
+      alb.ingress.kubernetes.io/ssl-redirect: "443"
+      alb.ingress.kubernetes.io/certificate-arn: "{{ .Values.certificateArn }}"
+      alb.ingress.kubernetes.io/group.name: public-group
+    targetService:
+      name: status-service
+      port: 3000
+
+  - enabled: true
+    name: zuplo-portal-ingress
+    namespace: platform
+    ingressClassName: alb
+    host: platform.{{ .Values.domain }}
+    annotations:
+      alb.ingress.kubernetes.io/scheme: internet-facing
+      alb.ingress.kubernetes.io/target-type: ip
+      alb.ingress.kubernetes.io/listen-ports: '[{"HTTP": 80}, {"HTTPS": 443}]'
+      alb.ingress.kubernetes.io/ssl-redirect: "443"
+      alb.ingress.kubernetes.io/certificate-arn: "{{ .Values.certificateArn }}"
+      alb.ingress.kubernetes.io/healthcheck-path: /healthz
+      alb.ingress.kubernetes.io/group.name: public-group
+    targetService:
+      name: zuplo-proxy-service
+      port: 80
+
+  - enabled: true
+    name: zuplo-api-ingress
+    namespace: platform
+    ingressClassName: alb
+    host: api.{{ .Values.domain }}
+    annotations:
+      alb.ingress.kubernetes.io/scheme: internet-facing
+      alb.ingress.kubernetes.io/target-type: ip
+      alb.ingress.kubernetes.io/listen-ports: '[{"HTTP": 80}, {"HTTPS": 443}]'
+      alb.ingress.kubernetes.io/ssl-redirect: "443"
+      alb.ingress.kubernetes.io/certificate-arn: "{{ .Values.certificateArn }}"
+      alb.ingress.kubernetes.io/healthcheck-path: /healthz
+      alb.ingress.kubernetes.io/group.name: api-group
+    targetService:
+      name: zuplo-proxy-service
+      port: 80
+
+  - enabled: true
+    name: zuplo-mcp-ingress
+    namespace: platform
+    ingressClassName: alb
+    host: mcp.{{ .Values.domain }}
+    annotations:
+      alb.ingress.kubernetes.io/scheme: internet-facing
+      alb.ingress.kubernetes.io/target-type: ip
+      alb.ingress.kubernetes.io/listen-ports: '[{"HTTP": 80}, {"HTTPS": 443}]'
+      alb.ingress.kubernetes.io/ssl-redirect: "443"
+      alb.ingress.kubernetes.io/certificate-arn: "{{ .Values.certificateArn }}"
+      alb.ingress.kubernetes.io/healthcheck-path: /healthz
+      alb.ingress.kubernetes.io/group.name: api-group
+    targetService:
+      name: zuplo-proxy-service
+      port: 80
+
+  - enabled: true
+    name: listmonk-admin-ingress
+    namespace: listmonk
+    ingressClassName: alb
+    host: listmonk.{{ .Values.domain }}
+    annotations:
+      alb.ingress.kubernetes.io/scheme: internet-facing
+      alb.ingress.kubernetes.io/target-type: ip
+      alb.ingress.kubernetes.io/listen-ports: '[{"HTTP": 80}, {"HTTPS": 443}]'
+      alb.ingress.kubernetes.io/ssl-redirect: "443"
+      alb.ingress.kubernetes.io/certificate-arn: "{{ .Values.certificateArn }}"
+      alb.ingress.kubernetes.io/healthcheck-path: /health
+      alb.ingress.kubernetes.io/group.name: admin-group
+    targetService:
+      name: listmonk-service
+      port: 9000
+
+  - enabled: true
+    name: listmonk-public-ingress
+    namespace: listmonk
+    ingressClassName: alb
+    host: mail.{{ .Values.domain }}
+    annotations:
+      alb.ingress.kubernetes.io/scheme: internet-facing
+      alb.ingress.kubernetes.io/target-type: ip
+      alb.ingress.kubernetes.io/listen-ports: '[{"HTTP": 80}, {"HTTPS": 443}]'
+      alb.ingress.kubernetes.io/ssl-redirect: "443"
+      alb.ingress.kubernetes.io/certificate-arn: "{{ .Values.certificateArn }}"
+      alb.ingress.kubernetes.io/healthcheck-path: /health
+      alb.ingress.kubernetes.io/group.name: public-group
+    paths:
+      - path: /subscription
+      - path: /link
+      - path: /campaign
+      - path: /public
+      - path: /webhooks/service
+      - path: /uploads
+      - path: /api/public
+    targetService:
+      name: listmonk-service
+      port: 9000
+
+  - enabled: true
+    name: chatwoot-public-ingress
+    namespace: chatwoot
+    ingressClassName: alb
+    host: support.{{ .Values.domain }}
+    annotations:
+      alb.ingress.kubernetes.io/scheme: internet-facing
+      alb.ingress.kubernetes.io/target-type: ip
+      alb.ingress.kubernetes.io/listen-ports: '[{"HTTP": 80}, {"HTTPS": 443}]'
+      alb.ingress.kubernetes.io/ssl-redirect: "443"
+      alb.ingress.kubernetes.io/certificate-arn: "{{ .Values.certificateArn }}"
+      alb.ingress.kubernetes.io/healthcheck-path: /api
+      alb.ingress.kubernetes.io/group.name: public-group
+      alb.ingress.kubernetes.io/target-group-attributes: stickiness.enabled=true,stickiness.lb_cookie.duration_seconds=86400
+    targetService:
+      name: chatwoot-service
+      port: 3000

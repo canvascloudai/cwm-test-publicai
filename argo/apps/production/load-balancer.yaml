@@ -1,0 +1,60 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: load-balancer
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+    notifications.argoproj.io/subscribe.on-health-degraded.slack: "#argo-alerts"
+    notifications.argoproj.io/subscribe.on-sync-failed.slack: "#argo-alerts"
+    notifications.argoproj.io/subscribe.on-health-degraded.email: "sean@publicai.co"
+    notifications.argoproj.io/subscribe.on-sync-failed.email: "sean@publicai.co"
+    notifications.argoproj.io/subscribe.on-deployed.slack: "#argo-alerts"
+    notifications.argoproj.io/subscribe.on-deployed.email: "sean@publicai.co"
+    notifications.argoproj.io/subscribe.on-created.slack: "#argo-alerts"
+    notifications.argoproj.io/subscribe.on-created.email: "sean@publicai.co"
+    notifications.argoproj.io/subscribe.on-deleted.slack: "#argo-alerts"
+    notifications.argoproj.io/subscribe.on-deleted.email: "sean@publicai.co"
+spec:
+  project: default
+  source:
+    repoURL: 'https://github.com/forpublicai/chat.publicai.co'
+    targetRevision: main
+    path: charts/load-balancer
+    helm:
+      valueFiles:
+        - values.yaml
+        - ../../argo/environments/prod/load-balancer-values.yaml
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: kube-system
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      - RespectIgnoreDifferences=true
+  ignoreDifferences:
+    # Argo CD runs `helm template` offline, so aws-load-balancer-controller's
+    # `keepTLSSecret` lookup always returns empty and regenerates a new 10-year
+    # self-signed CA + leaf cert on every commit or 24h manifest cache expiry.
+    # Preserving the existing live Secret data and webhook caBundles avoids
+    # ~40-70s kubelet Secret-volume propagation mismatches that break admission
+    # webhooks (`x509: certificate signed by unknown authority`).
+    - group: ""
+      kind: Secret
+      name: aws-load-balancer-tls
+      namespace: kube-system
+      jsonPointers:
+        - /data
+    - group: admissionregistration.k8s.io
+      kind: MutatingWebhookConfiguration
+      name: aws-load-balancer-webhook
+      jqPathExpressions:
+        - '.webhooks[]?.clientConfig.caBundle'
+    - group: admissionregistration.k8s.io
+      kind: ValidatingWebhookConfiguration
+      name: aws-load-balancer-webhook
+      jqPathExpressions:
+        - '.webhooks[]?.clientConfig.caBundle'

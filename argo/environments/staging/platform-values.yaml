@@ -1,0 +1,304 @@
+global:
+  environment: staging
+  aws:
+    region: us-east-1
+
+litellm:
+  app:
+    # Upgrade note (v1.106+):
+    # - custom_auth.py already supports both v1.104.x (RouteChecks._get_request_method)
+    #   and v1.106+ (RouteChecks.get_request_method), so no code change is required to upgrade.
+    # - Once both staging and prod are on v1.106+:
+    #   1. Re-verify private RouteChecks hooks in charts/platform/charts/litellm/custom_auth.py
+    #      (_route_matches_allowed_route, _require_auth_pass_through_access, _jwt_team_allowed_routes)
+    #      against the new LiteLLM version.
+    #   2. Update request_method_style default in charts/platform/charts/litellm/tests/_stubs.py
+    #      from "private" to "public" (or "both") so tests mirror v1.106+, and optionally simplify
+    #      _get_request_method in custom_auth.py to call RouteChecks.get_request_method directly.
+    # - Keep the general_settings XFF/trusted_proxy_ranges config below on all versions
+    #   (required for AWS ALB regardless of LiteLLM version).
+    image:
+      repository: ghcr.io/forpublicai/litellm-v2
+      tag: "pai-v1.104.2-b23"
+    resources:
+      requests:
+        memory: "2Gi"
+        cpu: "300m"
+      limits:
+        memory: "3Gi"
+        cpu: "1000m"
+  secrets:
+    manualSecretsName: "staging/aichat/litellm/manual-secrets"
+    managedSecretsName: "staging/aichat/open-webui/managed-secrets"
+    dbPasswordArn: "staging/aichat/database/password"
+    redisUrlProperty: "LITELLM_REDIS_URL"
+    redisHostProperty: "LITELLM_REDIS_HOST"
+  prometheus:
+    enabled: true
+  env:
+    corsOrigins: "https://litellm.ai-staging.chat,https://api-internal.ai-staging.chat"
+    corsAllowCredentials: "false"
+  otel:
+    enabled: true
+    endpoint: "http://clickstack-otel-collector.clickstack.svc.cluster.local:4317"
+    protocol: "grpc"
+    serviceName: "litellm"
+    # Keep false: LiteLLM's OTel metrics attach per-request high-cardinality attributes
+    # (hidden_params, requester_metadata/trace_id/cf-ray) to cumulative histograms, causing
+    # unbounded memory growth (OOMKills) and gRPC RESOURCE_EXHAUSTED retry loops.
+    # ClickStack already scrapes LiteLLM's bounded Prometheus /metrics endpoint directly.
+    enableMetrics: false
+    captureMessageContent: true
+  config:
+    general_settings:
+      store_prompts_in_spend_logs: false
+      # Trust X-Forwarded-* headers only from AWS ALB ENIs in the public VPC subnets
+      # and read the rightmost ALB-appended hop so external callers are never
+      # misclassified as internal for MCP access control or OAuth/cookie origin checks.
+      use_x_forwarded_for: true
+      mcp_trusted_proxy_ranges:
+        - "10.0.0.0/20"
+        - "10.0.16.0/20"
+      mcp_xff_num_trusted_hops: 1
+      trusted_proxy_ranges:
+        - "10.0.0.0/20"
+        - "10.0.16.0/20"
+    litellm_settings:
+      turn_off_message_logging: false
+
+lago:
+  version: "1.55.0"
+  image:
+    repository: ghcr.io/forpublicai/lago-api
+    tag: pai-v1.55.0-b4
+  serviceAccount:
+    roleArn: "arn:aws:iam::818561370924:role/staging-Lago-IRSA-Role"
+  apiUrl: "https://lago-api.ai-staging.chat"
+  frontUrl: "https://lago.ai-staging.chat"
+  global:
+    existingSecret: lago-db-secrets
+    pdf:
+      enabled: false
+    s3:
+      enabled: true
+      bucket: "staging-aichat-bucket"
+      region: "us-east-1"
+      endpoint: "https://s3.us-east-1.amazonaws.com"
+    smtp:
+      enabled: false
+      fromEmail: "support@ai-staging.chat"
+  api:
+    extraEnv:
+      LAGO_CHECKOUT_AUTO_PAYMENT_DELAY_SECONDS: "0"
+      OTEL_EXPORTER: "otlp"
+      OTEL_SERVICE_NAME: "lago-api"
+      NEW_RELIC_AGENT_ENABLED: "false"
+      OTEL_EXPORTER_OTLP_ENDPOINT: "http://clickstack-otel-collector.clickstack.svc.cluster.local:4318"
+    livenessProbe:
+      initialDelaySeconds: 90
+  worker:
+    extraEnv:
+      LAGO_CHECKOUT_AUTO_PAYMENT_DELAY_SECONDS: "0"
+      OTEL_EXPORTER: "otlp"
+      OTEL_SERVICE_NAME: "lago-worker"
+      NEW_RELIC_AGENT_ENABLED: "false"
+      OTEL_EXPORTER_OTLP_ENDPOINT: "http://clickstack-otel-collector.clickstack.svc.cluster.local:4318"
+    livenessProbe:
+      initialDelaySeconds: 90
+    affinity:
+      podAntiAffinity:
+        preferredDuringSchedulingIgnoredDuringExecution:
+          - weight: 100
+            podAffinityTerm:
+              labelSelector:
+                matchLabels:
+                  app: openwebui
+              namespaces:
+                - chat
+              topologyKey: kubernetes.io/hostname
+  billingWorker:
+    extraEnv:
+      LAGO_CHECKOUT_AUTO_PAYMENT_DELAY_SECONDS: "0"
+      MALLOC_CONF: "dirty_decay_ms:1000,muzzy_decay_ms:1000,background_thread:true,narenas:2"
+      RUBY_GC_HEAP_GROWTH_FACTOR: "1.1"
+      OTEL_EXPORTER: "otlp"
+      OTEL_SERVICE_NAME: "lago-billing-worker"
+      NEW_RELIC_AGENT_ENABLED: "false"
+      OTEL_EXPORTER_OTLP_ENDPOINT: "http://clickstack-otel-collector.clickstack.svc.cluster.local:4318"
+    rails:
+      sidekiqConcurrency: 3
+    resources:
+      requests:
+        memory: "1Gi"
+        cpu: "500m"
+      limits:
+        memory: "2Gi"
+        cpu: "1000m"
+    livenessProbe:
+      initialDelaySeconds: 90
+    affinity:
+      podAntiAffinity:
+        preferredDuringSchedulingIgnoredDuringExecution:
+          - weight: 100
+            podAffinityTerm:
+              labelSelector:
+                matchLabels:
+                  app: openwebui
+              namespaces:
+                - chat
+              topologyKey: kubernetes.io/hostname
+  clock:
+    extraEnv:
+      SIDEKIQ_CLOCK: "true"
+      OTEL_EXPORTER: "otlp"
+      OTEL_SERVICE_NAME: "lago-clock"
+      NEW_RELIC_AGENT_ENABLED: "false"
+      OTEL_EXPORTER_OTLP_ENDPOINT: "http://clickstack-otel-collector.clickstack.svc.cluster.local:4318"
+  clockWorker:
+    extraEnv:
+      OTEL_EXPORTER: "otlp"
+      OTEL_SERVICE_NAME: "lago-clock-worker"
+      NEW_RELIC_AGENT_ENABLED: "false"
+      OTEL_EXPORTER_OTLP_ENDPOINT: "http://clickstack-otel-collector.clickstack.svc.cluster.local:4318"
+    livenessProbe:
+      initialDelaySeconds: 90
+    affinity:
+      podAntiAffinity:
+        preferredDuringSchedulingIgnoredDuringExecution:
+          - weight: 100
+            podAffinityTerm:
+              labelSelector:
+                matchLabels:
+                  app: openwebui
+              namespaces:
+                - chat
+              topologyKey: kubernetes.io/hostname
+  eventsWorker:
+    extraEnv:
+      OTEL_EXPORTER: "otlp"
+      OTEL_SERVICE_NAME: "lago-events-worker"
+      NEW_RELIC_AGENT_ENABLED: "false"
+      OTEL_EXPORTER_OTLP_ENDPOINT: "http://clickstack-otel-collector.clickstack.svc.cluster.local:4318"
+    livenessProbe:
+      initialDelaySeconds: 90
+    affinity:
+      podAntiAffinity:
+        preferredDuringSchedulingIgnoredDuringExecution:
+          - weight: 100
+            podAffinityTerm:
+              labelSelector:
+                matchLabels:
+                  app: openwebui
+              namespaces:
+                - chat
+              topologyKey: kubernetes.io/hostname
+  paymentWorker:
+    extraEnv:
+      LAGO_CHECKOUT_AUTO_PAYMENT_DELAY_SECONDS: "0"
+      OTEL_EXPORTER: "otlp"
+      OTEL_SERVICE_NAME: "lago-payment-worker"
+      NEW_RELIC_AGENT_ENABLED: "false"
+      OTEL_EXPORTER_OTLP_ENDPOINT: "http://clickstack-otel-collector.clickstack.svc.cluster.local:4318"
+    livenessProbe:
+      initialDelaySeconds: 90
+    affinity:
+      podAntiAffinity:
+        preferredDuringSchedulingIgnoredDuringExecution:
+          - weight: 100
+            podAffinityTerm:
+              labelSelector:
+                matchLabels:
+                  app: openwebui
+              namespaces:
+                - chat
+              topologyKey: kubernetes.io/hostname
+  pdf:
+    replicas: 0
+  pdfWorker:
+    enabled: false
+    livenessProbe:
+      initialDelaySeconds: 90
+  webhookWorker:
+    extraEnv:
+      OTEL_EXPORTER: "otlp"
+      OTEL_SERVICE_NAME: "lago-webhook-worker"
+      NEW_RELIC_AGENT_ENABLED: "false"
+      OTEL_EXPORTER_OTLP_ENDPOINT: "http://clickstack-otel-collector.clickstack.svc.cluster.local:4318"
+    livenessProbe:
+      initialDelaySeconds: 90
+    affinity:
+      podAntiAffinity:
+        preferredDuringSchedulingIgnoredDuringExecution:
+          - weight: 100
+            podAffinityTerm:
+              labelSelector:
+                matchLabels:
+                  app: openwebui
+              namespaces:
+                - chat
+              topologyKey: kubernetes.io/hostname
+  job:
+    migrate:
+      extraEnv:
+        OTEL_EXPORTER: "otlp"
+        OTEL_SERVICE_NAME: "lago-db-migrate"
+        NEW_RELIC_AGENT_ENABLED: "false"
+        OTEL_EXPORTER_OTLP_ENDPOINT: "http://clickstack-otel-collector.clickstack.svc.cluster.local:4318"
+
+grafana:
+  secretsName: "staging/aichat/grafana/secrets"
+
+healthcheck:
+  enabled: false
+  otel:
+    enabled: true
+    serviceName: "health-check"
+    httpEndpoint: "http://clickstack-otel-collector.clickstack.svc.cluster.local:4318"
+  secrets:
+    manualSecretsName: "staging/aichat/litellm/manual-secrets"
+    managedSecretsName: "staging/aichat/open-webui/managed-secrets"
+
+modellist:
+  enabled: false
+  otel:
+    enabled: true
+    serviceName: "model-list"
+    httpEndpoint: "http://clickstack-otel-collector.clickstack.svc.cluster.local:4318"
+  image:
+    repository: "ghcr.io/forpublicai/chat.publicai.co/model-list"
+    tag: "sha-4f8522c"
+  litellmEndpoint: "http://litellm-service.platform.svc.cluster.local:4000"
+  excludeModels: "cohere,mock"
+  secrets:
+    manualSecretsName: "staging/aichat/litellm/manual-secrets"
+
+# Reverse proxy so platform.ai-staging.chat, api.ai-staging.chat, and mcp.ai-staging.chat
+# route to Zuplo's free staging URLs without consuming Zuplo custom domain slots.
+zuploProxy:
+  enabled: true
+  jsonAccessLog: true
+  portalHost: "platform.ai-staging.chat"
+  apiHost: "api.ai-staging.chat"
+  mcpHost: "mcp.ai-staging.chat"
+  # Replace with your staging Zuplo Developer Portal & API Gateway hostnames (no https://)
+  zuploPortalUpstream: "dev-portal-with-api-keys-staging-9e9bc97.zuplo.site"
+  zuploGatewayUpstream: "dev-portal-with-api-keys-staging-9e9bc97.zuplo.app"
+
+dbInitializer:
+  otel:
+    enabled: true
+    serviceName: "platform-db-initializer"
+    httpEndpoint: "http://clickstack-otel-collector.clickstack.svc.cluster.local:4318"
+
+billingCatalog:
+  otel:
+    enabled: true
+    serviceName: "lago-catalog-syncer"
+    httpEndpoint: "http://clickstack-otel-collector.clickstack.svc.cluster.local:4318"
+
+lagoMetricsExporter:
+  enabled: true
+  otel:
+    enabled: true
+    serviceName: "lago-business-exporter"
+    httpEndpoint: "http://clickstack-otel-collector.clickstack.svc.cluster.local:4318"

@@ -1,0 +1,33 @@
+prometheus:
+  secretsName: "prod/publicai/prometheus/secrets"
+  litellmSecretsName: "prod/publicai/litellm/manual-secrets"
+
+grafana:
+  secretsName: "prod/publicai/grafana/secrets"
+
+argocdNotifications:
+  enabled: true
+  secretsName: "prod/publicai/argocd/notifications"
+
+# Disabled for argo-cd chart >= 10.13.0, which natively creates the governing
+# headless Service/argocd-application-controller (Helm upgrade fails on ownership
+# collision if monitoring-resources manages it). Controller metrics now scrape
+# argocd-application-controller-metrics created by argocdMetricsServices below.
+argocdControllerService:
+  enabled: false
+
+argocdMetricsServices:
+  enabled: true
+
+healthcheck:
+  enabled: true
+
+awsRegion: "eu-central-2"
+
+status:
+  clickstackInternalUrl: "http://clickstack-app.clickstack.svc.cluster.local:3000"
+  otel:
+    enabled: true
+    serviceName: "status-dashboard"
+    httpEndpoint: "http://clickstack-otel-collector.clickstack.svc.cluster.local:4318"
+

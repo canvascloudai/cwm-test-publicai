@@ -1,0 +1,84 @@
+# Production overrides for standalone Prometheus community chart
+alertmanager:
+  enabled: false
+
+pushgateway:
+  enabled: false
+
+kubeStateMetrics:
+  enabled: false
+
+nodeExporter:
+  enabled: false
+
+server:
+  enableConfigReloader: false
+  tcpSocketProbeEnabled: true
+  retention: "40d"
+  resources:
+    requests:
+      cpu: 100m
+      memory: 1536Mi
+    limits:
+      cpu: 1000m
+      memory: 3Gi
+  persistentVolume:
+    enabled: true
+    size: 50Gi
+    storageClass: "ebs-sc"
+  extraFlags:
+    - "web.config.file=/etc/prometheus/web.config"
+    - "storage.tsdb.retention.size=45GB"
+  extraVolumes:
+    - name: web-config
+      secret:
+        secretName: prometheus-web-config
+    - name: litellm-metrics-auth
+      secret:
+        secretName: prometheus-litellm-auth
+  extraVolumeMounts:
+    - name: web-config
+      mountPath: /etc/prometheus
+      readOnly: true
+    - name: litellm-metrics-auth
+      mountPath: /etc/prometheus-litellm
+      readOnly: true
+  # Mirror all Prometheus scraped series into ClickStack ClickHouse (native PromQL side-by-side)
+  remoteWrite:
+    - url: "http://clickstack-clickhouse-clickhouse-headless.clickstack.svc.cluster.local:9363/write"
+      queue_config:
+        max_samples_per_send: 2000
+        batch_send_deadline: 5s
+
+extraScrapeConfigs: |
+  - job_name: 'litellm'
+    authorization:
+      type: Bearer
+      credentials_file: /etc/prometheus-litellm/token
+    static_configs:
+      - targets: ['litellm-service.platform.svc.cluster.local:4000']
+  - job_name: 'health-check'
+    static_configs:
+      - targets: ['health-check-service.platform.svc.cluster.local:8000']
+  - job_name: 'model-list'
+    static_configs:
+      - targets: ['model-list-service.platform.svc.cluster.local:8000']
+  - job_name: 'argocd-application-controller'
+    static_configs:
+      - targets: ['argocd-application-controller-metrics.argocd.svc.cluster.local:8082']
+  - job_name: 'argocd-server'
+    static_configs:
+      - targets: ['argocd-server-metrics.argocd.svc.cluster.local:8083']
+  - job_name: 'argocd-repo-server'
+    static_configs:
+      - targets: ['argocd-repo-server-metrics.argocd.svc.cluster.local:8084']
+  - job_name: 'clickstack-clickhouse'
+    static_configs:
+      - targets: ['clickstack-clickhouse-clickhouse-headless.clickstack.svc.cluster.local:9363']
+  - job_name: 'clickstack-otel-collector'
+    static_configs:
+      - targets: ['clickstack-otel-collector.clickstack.svc.cluster.local:8888']
+
+configmapReload:
+  prometheus:
+    enabled: false
